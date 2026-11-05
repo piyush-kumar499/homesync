@@ -1,0 +1,389 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model ActivityLog {
+  id          String   @id @default(uuid())
+  householdId String
+  actorId     String
+  actorName   String
+  actionType  String
+  targetId    String?
+  targetName  String?
+  createdAt   DateTime @default(now())
+
+  @@index([householdId, createdAt])
+  @@index([actorId])
+}
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  phone             String    @unique
+  name              String?
+  fullName          String?   // display name
+  relation          String?   // Father, Mother, Son, Daughter, etc.
+  avatar            String?
+  ageGroup          String    @default("adult") // kid, adult, elder
+  householdId       String?
+  household         Household? @relation(fields: [householdId], references: [id])
+  role              String    @default("member") // owner, coadmin, adult_member, restricted_member, elder_viewer
+  status            String    @default("pending_verification") // pending_verification, active, pending, rejected
+  emailVerified     Boolean   @default(false)
+  password          String?   // hashed, for owner login
+  pin               String?   // hashed, for member login
+  createdById       String?
+  createdByUser     User?     @relation("UserCreatedBy", fields: [createdById], references: [id])
+  membersAdded      User[]    @relation("UserCreatedBy") // users this user added
+  pinSetBy          String?   // "self" or userId of who set/reset the PIN
+  failedPinAttempts Int       @default(0)
+  lockedUntil       DateTime?
+  tokenVersion      Int       @default(0)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([householdId])
+  @@index([email])
+  @@index([phone])
+  @@index([role])
+
+  joinRequests    JoinRequest[]
+  otpTokens       OtpToken[]
+  expenses        Expense[]
+  expenseShares   ExpenseShare[]
+  billsPaidBy     Bill[]     @relation("BillPaidBy")
+  billsCreatedBy  Bill[]     @relation("BillCreatedBy")
+  tasksAssigned   Task[]     @relation("TaskAssignee")
+  tasksCreatedBy  Task[]     @relation("TaskCreatedBy")
+  taskCompletions TaskCompletion[]
+  medicinesPatient   Medicine[] @relation("MedicinePatient")
+  medicinesCreatedBy Medicine[] @relation("MedicineCreatedBy")
+  medicineLogs    MedicineLog[]
+  announcements   Announcement[]
+  readReceipts    AnnouncementReadReceipt[]
+  events          CalendarEvent[]
+  notifications   Notification[] @relation("UserNotifications")
+  notificationsCreated Notification[] @relation("NotificationCreator")
+  notificationPreference NotificationPreference?
+}
+
+model Notification {
+  id          String   @id @default(uuid())
+  type        String   // expense_added, bill_due, task_assigned, announcement, medicine_reminder, etc.
+  title       String
+  body        String
+  data        String?  // JSON payload with reference data
+  read        Boolean  @default(false)
+  dismissed   Boolean  @default(false)
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id])
+  userId      String
+  user        User     @relation("UserNotifications", fields: [userId], references: [id])
+  createdById String?
+  createdBy   User?    @relation("NotificationCreator", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@index([householdId, userId, read])
+  @@index([userId, createdAt])
+  @@index([type])
+}
+
+model Household {
+  id          String   @id @default(uuid())
+  name        String
+  inviteCode  String   @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members     User[]
+  expenses    Expense[]
+  bills       Bill[]
+  tasks       Task[]
+  medicines   Medicine[]
+  announcements Announcement[]
+  events      CalendarEvent[]
+  notifications Notification[]
+  joinRequests  JoinRequest[]
+}
+
+model JoinRequest {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id])
+  householdId   String
+  household     Household @relation(fields: [householdId], references: [id])
+  requestedRole String   // member, coadmin, elder_viewer
+  status        String   @default("pending") // pending, approved, rejected
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([householdId, status])
+}
+
+model OtpToken {
+  id          String    @id @default(uuid())
+  identifier  String    // email address
+  purpose     String    // registration, pin_reset, password_reset
+  codeHash    String    // hashed OTP code, never store plaintext
+  attempts    Int       @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  consumedAt  DateTime?
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id])
+
+  @@index([identifier, purpose])
+  @@index([expiresAt])
+  @@index([userId])
+}
+
+model OTPRequest {
+  id        String   @id @default(uuid())
+  phone     String
+  code      String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([phone, code])
+  @@index([expiresAt])
+}
+
+model Expense {
+  id          String   @id @default(uuid())
+  amount      Float
+  description String
+  category    String   // groceries, bills, rent, misc
+  date        DateTime @default(now())
+  paidById    String
+  paidBy      User     @relation(fields: [paidById], references: [id])
+  splitType   String   // equal, custom, single
+  recurrence  String   @default("none") // none, weekly, monthly, yearly
+  nextDueDate DateTime?
+  fileKey     String?
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id])
+  settled     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  shares      ExpenseShare[]
+
+  @@index([householdId, date])
+  @@index([paidById])
+  @@index([householdId, settled])
+  @@index([householdId, category])
+}
+
+model ExpenseShare {
+  id        String  @id @default(uuid())
+  expenseId String
+  expense   Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id])
+  amount    Float
+  paid      Boolean @default(false)
+
+  @@index([expenseId])
+  @@index([userId])
+}
+
+model Bill {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  amount      Float
+  category    String   // electricity, rent, insurance, subscriptions, other
+  dueDate     DateTime
+  recurrence  String   // monthly, yearly, one-time
+  nextDueDate DateTime?
+  fileKey     String?  // B2 file key for bill receipt/photo
+  paid        Boolean  @default(false)
+  paidAt      DateTime?
+  paidById    String?
+  paidBy      User?    @relation("BillPaidBy", fields: [paidById], references: [id])
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id])
+  createdById String
+  createdBy   User     @relation("BillCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@index([householdId, paid])
+  @@index([householdId, dueDate])
+  @@index([paidById])
+}
+
+model Task {
+  id            String   @id @default(uuid())
+  title         String
+  description   String?
+  dueDate       DateTime?
+  recurrence    String?  // daily, weekly, monthly, yearly
+  nextDueDate   DateTime?
+  rotation      String?  // JSON: {enabled:bool, members:[ids], periodWeeks:number, lastRotated:timestamp}
+  recurrenceParentId String?
+  completed     Boolean  @default(false)
+  householdId   String
+  household     Household @relation(fields: [householdId], references: [id])
+  assigneeId    String?
+  assignee      User?    @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  createdById   String
+  createdBy     User     @relation("TaskCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime @default(now())
+
+  completions   TaskCompletion[]
+
+  @@index([householdId, completed])
+  @@index([assigneeId])
+  @@index([dueDate])
+  @@index([recurrenceParentId])
+}
+
+model TaskCompletion {
+  id        String   @id @default(uuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  date      DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  @@index([taskId])
+  @@index([userId])
+}
+
+model Medicine {
+  id          String   @id @default(uuid())
+  name        String
+  dosage      String
+  timesPerDay Int
+  scheduledTimes String // JSON array of times like ["08:00","14:00","20:00"]
+  fileKey     String?  // B2 file key for bill receipt/photo
+  recurrenceParentId String?
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id])
+  patientId   String
+  patient     User     @relation("MedicinePatient", fields: [patientId], references: [id])
+  createdById String
+  createdBy   User     @relation("MedicineCreatedBy", fields: [createdById], references: [id])
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  logs        MedicineLog[]
+
+  @@index([householdId, active])
+  @@index([patientId])
+  @@index([recurrenceParentId])
+}
+
+model MedicineLog {
+  id         String   @id @default(uuid())
+  medicineId String
+  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  takenAt    DateTime @default(now())
+  scheduledTime String
+  missed     Boolean  @default(false)
+
+  @@index([medicineId, takenAt])
+  @@index([userId])
+  @@index([takenAt])
+}
+
+model Announcement {
+  id          String   @id @default(uuid())
+  content     String
+  pinned      Boolean  @default(false)
+  viewedBy    String?  // JSON array: [{userId, name, viewedAt}]
+  householdId String
+  household   Household @relation(fields: [householdId], references: [id])
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  readReceipts AnnouncementReadReceipt[]
+
+  @@index([householdId, pinned, createdAt])
+  @@index([authorId])
+}
+
+model OwnershipTransferRequest {
+  id                String   @id @default(uuid())
+  householdId       String
+  initiatedById     String
+  proposedOwnerId   String
+  status            String   @default("pending") // pending, tied, completed, rejected, cancelled
+  revoteCount       Int      @default(0)
+  votes             String   @default("[]") // JSON array: [{ memberId, vote: "approve"|"reject"|"pending", votedAt }]
+  formerOwnerPin    String?  // hashed PIN for the current owner after they become coadmin
+  newOwnerPassword  String?  // hashed password for the proposed new owner
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([householdId, status])
+}
+
+model NotificationPreference {
+  id                 String  @id @default(uuid())
+  userId             String  @unique
+  user               User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  billReminders      Boolean @default(true)
+  taskReminders      Boolean @default(true)
+  medicineReminders  Boolean @default(true)
+  announcements      Boolean @default(true)
+  calendarEvents     Boolean @default(true)
+  quietHoursEnabled  Boolean @default(false)
+  quietHoursStart    String? // e.g. "22:00"
+  quietHoursEnd      String? // e.g. "07:00"
+}
+
+model RecurrenceException {
+  id         String   @id @default(uuid())
+  parentType String   // "bill" | "task" | "expense" | "calendar"
+  parentId   String   // FK to the originating recurring item
+  skippedDate DateTime
+  createdAt  DateTime @default(now())
+
+  @@index([parentType, parentId])
+}
+
+model CalendarEvent {
+  id                String   @id @default(uuid())
+  title             String
+  description       String?
+  date              DateTime
+  color             String   @default("#4A90D9")
+  type              String   @default("manual") // manual, bill, task, medicine
+  referenceId       String?  // id of related bill/task/medicine
+  recurrence        String   @default("none") // none, daily, weekly, monthly, yearly
+  recurrenceParentId String? // id of the original recurring event
+  exceptionDates    String?  // JSON array of skipped/modified date strings
+  householdId       String
+  household         Household @relation(fields: [householdId], references: [id])
+  createdById       String
+  createdBy         User     @relation(fields: [createdById], references: [id])
+  createdAt         DateTime @default(now())
+
+  @@index([householdId, date])
+  @@index([type, referenceId])
+  @@index([createdById])
+  @@index([recurrenceParentId])
+}
+
+model AnnouncementReadReceipt {
+  id             String   @id @default(uuid())
+  announcementId String
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User     @relation(fields: [userId], references: [id])
+  readAt         DateTime @default(now())
+
+  @@unique([announcementId, userId])
+}

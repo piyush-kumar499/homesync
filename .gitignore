@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+*.db
+*.db-journal
+.expo/
+mobile-app/.expo/
+mobile-app/dist/
+mobile-app/ios/
+mobile-app/android/
